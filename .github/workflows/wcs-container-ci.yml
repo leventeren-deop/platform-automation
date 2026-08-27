@@ -1,0 +1,118 @@
+name: WCS Container CI
+
+# ──────────────────────────────────────────────────────────────────────────────
+# WCS-opinionated container build & push wrapper.
+#
+# Bakes in WCS conventions so app repos only supply their image name:
+#   • Registry:     ghcr.io           (GitHub Container Registry)
+#   • Dockerfile:   .infra/docker/runtime.dockerfile
+#   • Auth:         GITHUB_TOKEN via the built-in packages permission
+#   • Tags:         branch/tag slug + short SHA + latest (default branch)
+#
+# This matches the csnx runtime image: the Tomcat image in
+# .infra/docker/runtime.dockerfile copies the WAR(s) from deploys/ into the
+# webapps directory. Pair it with wcs-java-ci.yml: the Java job produces the
+# `drop` artifact (deploys/), and this job bakes it into the image.
+#
+# QUICK START (typical two-job CI):
+#
+#   jobs:
+#     build:
+#       uses: leventeren-deop/platform-automation/.github/workflows/wcs-java-ci.yml@v1
+#     image:
+#       needs: build
+#       uses: leventeren-deop/platform-automation/.github/workflows/wcs-container-ci.yml@v1
+#       with:
+#         image-name: ghcr.io/worldwidechainstores/csnx
+#         artifact-name: drop
+#       secrets: inherit
+#
+# Full input reference: see docs/workflows.md
+# ──────────────────────────────────────────────────────────────────────────────
+
+on:
+  workflow_call:
+    inputs:
+
+      # ── Image identity (required) ───────────────────────────────────────────
+      image-name:
+        description: 'Fully-qualified image name WITHOUT tag (e.g. ghcr.io/worldwidechainstores/csnx).'
+        type: string
+        required: true
+
+      tags:
+        description: 'Explicit tag list (newline/comma separated). Empty = auto (slug + short SHA + latest).'
+        type: string
+        default: ''
+
+      # ── Build definition (rarely overridden) ────────────────────────────────
+      dockerfile:
+        description: 'Override the WCS default Dockerfile only when needed.'
+        type: string
+        default: '.infra/docker/runtime.dockerfile'
+
+      context:
+        description: 'Docker build context.'
+        type: string
+        default: '.'
+
+      build-args:
+        description: 'Newline-separated build args (KEY=value).'
+        type: string
+        default: ''
+
+      # ── Optional artifact to bake into the image ────────────────────────────
+      artifact-name:
+        description: 'CI artifact (e.g. the deploys/ WARs) to download into the context before building. Empty = none.'
+        type: string
+        default: ''
+
+      artifact-path:
+        description: 'Directory (relative to context) the artifact is downloaded into.'
+        type: string
+        default: 'deploys'
+
+      artifact-run-id:
+        description: 'Run id that produced the artifact. Empty = current run.'
+        type: string
+        default: ''
+
+      # ── Registry / push ─────────────────────────────────────────────────────
+      registry:
+        description: 'Override the WCS default registry (ghcr.io) only when needed.'
+        type: string
+        default: 'ghcr.io'
+
+      push:
+        description: 'Whether to push the built image.'
+        type: boolean
+        default: true
+
+      runs-on:
+        description: 'Override the WCS default runner (ubuntu-latest) only when needed.'
+        type: string
+        default: 'ubuntu-latest'
+
+# The default GITHUB_TOKEN needs packages: write to push to GHCR.
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  ci:
+    uses: leventeren-deop/platform-automation/.github/workflows/reusable-docker.yml@v1
+    with:
+      image-name:      ${{ inputs.image-name }}
+      tags:            ${{ inputs.tags }}
+      dockerfile:      ${{ inputs.dockerfile }}
+      context:         ${{ inputs.context }}
+      build-args:      ${{ inputs.build-args }}
+      artifact-name:   ${{ inputs.artifact-name }}
+      artifact-path:   ${{ inputs.artifact-path }}
+      artifact-run-id: ${{ inputs.artifact-run-id }}
+      registry:        ${{ inputs.registry }}
+      push:            ${{ inputs.push }}
+      runs-on:         ${{ inputs.runs-on }}
+    secrets:
+      registry-username: ${{ github.actor }}
+      registry-password: ${{ secrets.GITHUB_TOKEN }}

@@ -1,0 +1,42 @@
+# ──────────────────────────────────────────────────────────────────────────────
+# Copy-paste CALLER for csnx continuous deployment (Helm -> Kubernetes).
+#
+# This file only CALLS (uses:) the central WCS Helm wrapper. It triggers after CI
+# succeeds and deploys the freshly built image to a namespace via Helm, mirroring
+# the old GitLab review/staging deploy jobs.
+#
+# Place this at:  .github/workflows/cd.yml  in the csnx repo.
+#
+# Prerequisites in the csnx repo:
+#   • A GitHub Environment per target (e.g. staging) with required reviewers.
+#   • A KUBECONFIG secret scoped to that Environment, authenticating to the
+#     target cluster/namespace.
+# ──────────────────────────────────────────────────────────────────────────────
+name: CD
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target environment.
+        type: choice
+        options: [staging, review]
+        default: staging
+
+jobs:
+  deploy:
+    if: ${{ github.event.workflow_run.conclusion == 'success' || github.event_name == 'workflow_dispatch' }}
+    uses: leventeren-deop/platform-automation/.github/workflows/wcs-helm-deploy.yml@v1
+    with:
+      release-name: ${{ inputs.environment || 'staging' }}
+      namespace: ${{ inputs.environment || 'staging' }}
+      environment: ${{ inputs.environment || 'staging' }}
+      # Deploy the image tagged with the branch slug that wcs-container-ci always
+      # produces (e.g. `all_dev`). Swap for a `sha-<short>` or version tag if you
+      # prefer immutable pins.
+      image-tag: ${{ github.ref_name }}
+    secrets:
+      kubeconfig: ${{ secrets.KUBECONFIG }}

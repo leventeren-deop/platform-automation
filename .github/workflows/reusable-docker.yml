@@ -1,0 +1,192 @@
+name: Reusable Docker Pipeline
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Generic container build & push orchestrator — org-agnostic, no WCS defaults.
+#
+# Builds an image from a caller-supplied Dockerfile and (optionally) pushes it to
+# a container registry. Can first download a CI-produced artifact into the build
+# context — the typical "compile in one job, containerize in the next" pattern
+# (e.g. an Ant job emits WAR files, this job bakes them into a Tomcat image).
+#
+# Architecture: two-tier reusables
+#
+#   reusable-docker.yml    ← generic core (this file). No WCS defaults.
+#        ↑ called by
+#   wcs-container-ci.yml   ← WCS-opinionated wrapper. Bakes registry / tags.
+#        ↑ called by
+#   app-repo/ci.yml        ← ~20 lines: image name / dockerfile only.
+#
+# WCS app repos should call wcs-container-ci.yml, NOT this file directly.
+#
+# QUICK START (non-WCS / custom):
+#
+#   jobs:
+#     image:
+#       uses: leventeren-deop/platform-automation/.github/workflows/reusable-docker.yml@v1
+#       with:
+#         image-name: ghcr.io/acme/myapp
+#         dockerfile: .infra/docker/runtime.dockerfile
+#       secrets:
+#         registry-username: ${{ github.actor }}
+#         registry-password: ${{ secrets.GITHUB_TOKEN }}
+# ──────────────────────────────────────────────────────────────────────────────
+
+on:
+  workflow_call:
+    inputs:
+
+      # ── Image identity ──────────────────────────────────────────────────────
+      image-name:
+        description: 'Fully-qualified image name WITHOUT tag (e.g. ghcr.io/org/app).'
+        type: string
+        required: true
+
+      tags:
+        description: >-
+          Newline- or comma-separated list of tags to apply (values only, not the
+          full ref). Empty = auto (branch/tag slug + short SHA + latest on default
+          branch), computed by docker/metadata-action.
+        type: string
+        default: ''
+
+      # ── Build definition ────────────────────────────────────────────────────
+      dockerfile:
+        description: 'Path to the Dockerfile.'
+        type: string
+        default: 'Dockerfile'
+
+      context:
+        description: 'Docker build context.'
+        type: string
+        default: '.'
+
+      build-args:
+        description: 'Newline-separated list of build args (KEY=value).'
+        type: string
+        default: ''
+
+      target:
+        description: 'Target build stage (multi-stage builds). Empty = final stage.'
+        type: string
+        default: ''
+
+      # ── Optional artifact to bake into the context ──────────────────────────
+      artifact-name:
+        description: 'CI artifact to download into the build context before building. Empty = none.'
+        type: string
+        default: ''
+
+      artifact-path:
+        description: 'Directory (relative to context) the artifact is downloaded into.'
+        type: string
+        default: '.'
+
+      artifact-run-id:
+        description: 'Run id that produced the artifact. Empty = current run.'
+        type: string
+        default: ''
+
+      # ── Registry / push ─────────────────────────────────────────────────────
+      registry:
+        description: 'Container registry host to log in to (e.g. ghcr.io).'
+        type: string
+        default: 'ghcr.io'
+
+      push:
+        description: 'Whether to push the built image to the registry.'
+        type: boolean
+        default: true
+
+      runs-on:
+        description: 'Runner label(s).'
+        type: string
+        default: 'ubuntu-latest'
+
+    secrets:
+      registry-username:
+        description: 'Registry username. Omit when push is false.'
+        required: false
+      registry-password:
+        description: 'Registry password/token. Omit when push is false.'
+        required: false
+
+# packages: write is needed to push to GitHub Container Registry (ghcr.io) with
+# the default GITHUB_TOKEN. It is harmless for other registries (which use the
+# username/password secrets instead). Bounded by what the caller grants.
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    name: Build and Push Image
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Download build artifact
+        if: inputs.artifact-name != ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ${{ inputs.artifact-name }}
+          path: ${{ inputs.context }}/${{ inputs.artifact-path }}
+          run-id: ${{ inputs.artifact-run-id != '' && inputs.artifact-run-id || github.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Log in to registry
+        if: inputs.push
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ${{ inputs.registry }}
+          username: ${{ secrets.registry-username }}
+          password: ${{ secrets.registry-password }}
+
+      # Compute the tag list. Caller-supplied tags (newline/comma separated) win;
+      # otherwise fall back to a sensible default: the branch/tag slug, the short
+      # commit SHA, and `latest` on the default branch. IMAGE_NAME and TAGS_INPUT
+      # are passed via env (never interpolated into the script) to avoid injection.
+      - name: Compute image tags
+        id: meta
+        env:
+          IMAGE_NAME: ${{ inputs.image-name }}
+          TAGS_INPUT: ${{ inputs.tags }}
+          REF_SLUG: ${{ github.ref_name }}
+          SHORT_SHA: ${{ github.sha }}
+          IS_DEFAULT_BRANCH: ${{ github.ref_name == github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          slug() { echo "$1" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9._-' '-' | sed 's/^-*//;s/-*$//'; }
+          declare -a values
+          if [ -n "$TAGS_INPUT" ]; then
+            # Split caller input on commas and newlines.
+            while IFS= read -r t; do
+              t="$(echo "$t" | xargs)"
+              [ -n "$t" ] && values+=("$t")
+            done < <(echo "$TAGS_INPUT" | tr ',' '\n')
+          else
+            values+=("$(slug "$REF_SLUG")")
+            values+=("sha-${SHORT_SHA:0:7}")
+            [ "$IS_DEFAULT_BRANCH" = "true" ] && values+=("latest")
+          fi
+          {
+            echo 'tags<<EOF'
+            for v in "${values[@]}"; do echo "${IMAGE_NAME}:${v}"; done
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build and push
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: ${{ inputs.context }}
+          file: ${{ inputs.dockerfile }}
+          target: ${{ inputs.target }}
+          push: ${{ inputs.push }}
+          tags: ${{ steps.meta.outputs.tags }}
+          build-args: ${{ inputs.build-args }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

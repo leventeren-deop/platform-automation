@@ -1,0 +1,52 @@
+name: WCS Package CI
+
+# ──────────────────────────────────────────────────────────────────────────────
+# WCS-opinionated "publish files as-is" wrapper.
+#
+# For WCS apps that are deployed as raw files (static content or pre-built
+# binaries in the repo) rather than compiled in CI. Bakes in WCS conventions so
+# app repos only supply a source-path (or nothing):
+#   • Runner:         ubuntu-latest
+#   • Artifact name:  drop
+#
+# QUICK START:
+#
+#   # .github/workflows/ci.yml  (in your app repo)
+#   jobs:
+#     package:
+#       uses: leventeren-deop/platform-automation/.github/workflows/wcs-package-ci.yml@v1
+#
+# Full input reference: see docs/workflows.md
+# ──────────────────────────────────────────────────────────────────────────────
+
+on:
+  workflow_call:
+    inputs:
+
+      # ── What to publish (rarely needed) ─────────────────────────────────────
+      source-path:
+        description: 'Path to publish. Defaults to the repo root.'
+        type: string
+        default: '.'
+
+      runs-on:
+        description: 'Override the WCS default runner (ubuntu-latest) only when needed.'
+        type: string
+        default: 'ubuntu-latest'
+
+      # ── Artifacts ───────────────────────────────────────────────────────────
+      artifact-name:
+        description: 'Name for the published artifact.'
+        type: string
+        default: 'drop'
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: leventeren-deop/platform-automation/.github/workflows/reusable-package.yml@v1
+    with:
+      source-path:   ${{ inputs.source-path }}
+      runs-on:       ${{ inputs.runs-on }}
+      artifact-name: ${{ inputs.artifact-name }}

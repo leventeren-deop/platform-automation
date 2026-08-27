@@ -1,0 +1,39 @@
+# ──────────────────────────────────────────────────────────────────────────────
+# Copy-paste CALLER for a generic WCS Java (Apache Ant) app repo.
+#
+# Use this when the app is built by Ant but does NOT produce a container image
+# (e.g. it ships the WAR/artifact to another target). It only runs the build and
+# uploads the artifact. Add an `image` job (see csnx-repo-ci.yml) if you also
+# need a container.
+#
+# Place this at:  .github/workflows/ci.yml  in your app repo.
+# ──────────────────────────────────────────────────────────────────────────────
+name: CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '**/*.java'
+      - 'ivy.xml'
+      - '**/build.xml'
+      - '.github/workflows/ci.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - '**/*.java'
+      - 'ivy.xml'
+      - '**/build.xml'
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    uses: leventeren-deop/platform-automation/.github/workflows/wcs-java-ci.yml@v1
+    with:
+      ant-target: war
+      # Uncomment to run tests:
+      # ant-test-target: runAllTests

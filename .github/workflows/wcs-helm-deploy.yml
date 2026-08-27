@@ -1,0 +1,162 @@
+name: WCS Helm Deploy
+
+# ──────────────────────────────────────────────────────────────────────────────
+# WCS-opinionated Helm / Kubernetes deploy wrapper.
+#
+# Runs `helm upgrade --install` against a Kubernetes cluster, setting the image
+# tag on a chart. This mirrors the csnx deploy model (Helm chart in
+# .infra/k8s/csnx, per-environment namespaces such as review / staging, image
+# tag pinned via --set image.tag=<ref>).
+#
+# Cluster auth is via a KUBECONFIG secret (cloud-agnostic). Provide it as the
+# `kubeconfig` secret — e.g. a GKE/AKS/EKS kubeconfig, or a service-account
+# kubeconfig scoped to the target namespace. Bind an `environment` for approval
+# gates and to scope the secret to that environment.
+#
+# QUICK START:
+#
+#   # .github/workflows/cd.yml  (in your app repo)
+#   jobs:
+#     deploy:
+#       uses: leventeren-deop/platform-automation/.github/workflows/wcs-helm-deploy.yml@v1
+#       with:
+#         release-name: staging
+#         namespace: staging
+#         image-tag: ${{ github.sha }}
+#         environment: staging
+#       secrets:
+#         kubeconfig: ${{ secrets.KUBECONFIG }}
+#
+# Full input reference: see docs/workflows.md
+# ──────────────────────────────────────────────────────────────────────────────
+
+on:
+  workflow_call:
+    inputs:
+
+      # ── Release identity (required) ─────────────────────────────────────────
+      release-name:
+        description: 'Helm release name.'
+        type: string
+        required: true
+
+      # ── Chart / values (WCS defaults) ───────────────────────────────────────
+      chart-path:
+        description: 'Path to the Helm chart.'
+        type: string
+        default: '.infra/k8s/csnx'
+
+      values-file:
+        description: 'Values file passed with -f. Empty = chart defaults only.'
+        type: string
+        default: '.infra/k8s/csnx/values.yaml'
+
+      namespace:
+        description: 'Target Kubernetes namespace.'
+        type: string
+        default: 'default'
+
+      create-namespace:
+        description: 'Pass --create-namespace to helm.'
+        type: boolean
+        default: true
+
+      # ── Image tag override ──────────────────────────────────────────────────
+      image-tag:
+        description: 'Image tag to deploy (the value for --set <image-tag-key>).'
+        type: string
+        default: ${{ github.sha }}
+
+      image-tag-key:
+        description: 'Chart value key that holds the image tag.'
+        type: string
+        default: 'image.tag'
+
+      set-values:
+        description: 'Extra --set overrides, comma-separated (e.g. replicas=2,foo.bar=baz). Empty = none.'
+        type: string
+        default: ''
+
+      # ── Helm behavior ───────────────────────────────────────────────────────
+      wait:
+        description: 'Pass --wait so helm blocks until resources are ready.'
+        type: boolean
+        default: true
+
+      timeout:
+        description: 'Helm --timeout value.'
+        type: string
+        default: '10m'
+
+      helm-version:
+        description: 'Helm version to install.'
+        type: string
+        default: 'v3.16.2'
+
+      # ── Runner / environment ────────────────────────────────────────────────
+      environment:
+        description: 'GitHub Environment to target (approvals / scoped secrets). Empty = none.'
+        type: string
+        default: ''
+
+      runs-on:
+        description: 'Runner label(s). Use a self-hosted label for private clusters.'
+        type: string
+        default: 'ubuntu-latest'
+
+    secrets:
+      kubeconfig:
+        description: 'Kubeconfig file contents used to authenticate to the target cluster.'
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Deploy${{ inputs.environment != '' && format(' ({0})', inputs.environment) || '' }}
+    runs-on: ${{ inputs.runs-on }}
+    environment: ${{ inputs.environment }}
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Setup Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4
+        with:
+          version: ${{ inputs.helm-version }}
+
+      # Write the kubeconfig to a private temp file and point KUBECONFIG at it.
+      - name: Configure kubeconfig
+        env:
+          KUBECONFIG_CONTENT: ${{ secrets.kubeconfig }}
+        run: |
+          set -euo pipefail
+          install -m 600 /dev/null "${RUNNER_TEMP}/kubeconfig"
+          printf '%s' "$KUBECONFIG_CONTENT" > "${RUNNER_TEMP}/kubeconfig"
+          echo "KUBECONFIG=${RUNNER_TEMP}/kubeconfig" >> "$GITHUB_ENV"
+
+      # Inputs are passed via env (never interpolated into the script) to avoid
+      # command injection. set-values is a trust boundary — pass trusted values.
+      - name: Helm upgrade --install
+        env:
+          RELEASE_NAME: ${{ inputs.release-name }}
+          CHART_PATH: ${{ inputs.chart-path }}
+          VALUES_FILE: ${{ inputs.values-file }}
+          NAMESPACE: ${{ inputs.namespace }}
+          IMAGE_TAG_KEY: ${{ inputs.image-tag-key }}
+          IMAGE_TAG: ${{ inputs.image-tag }}
+          SET_VALUES: ${{ inputs.set-values }}
+          HELM_TIMEOUT: ${{ inputs.timeout }}
+        run: |
+          set -euo pipefail
+          args=(upgrade --install "$RELEASE_NAME" "$CHART_PATH"
+            --namespace "$NAMESPACE"
+            --set "${IMAGE_TAG_KEY}=${IMAGE_TAG}"
+            --timeout "$HELM_TIMEOUT")
+          [ -n "$VALUES_FILE" ] && args+=(-f "$VALUES_FILE")
+          [ -n "$SET_VALUES" ] && args+=(--set "$SET_VALUES")
+          ${{ inputs.create-namespace && 'args+=(--create-namespace)' || 'true' }}
+          ${{ inputs.wait && 'args+=(--wait)' || 'true' }}
+          helm "${args[@]}"

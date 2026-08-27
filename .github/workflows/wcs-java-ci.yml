@@ -1,0 +1,90 @@
+name: WCS Java CI
+
+# ──────────────────────────────────────────────────────────────────────────────
+# WCS-opinionated Apache Ant (Java) wrapper.
+#
+# Bakes in WCS conventions so app repos only supply overrides when they differ:
+#   • Runner:         ubuntu-latest
+#   • JDK:            8 (temurin)
+#   • Ant target:     war
+#   • Property file:  docker.properties   (the CI/container property profile)
+#   • Artifact path:  deploys             (where the war target emits WARs)
+#   • Artifact name:  drop
+#
+# These match the csnx build: `ant -Dpropertyfile=docker.properties war`, which
+# writes the WAR(s) into deploys/. When WCS conventions change (new JDK, new
+# target), update this file once — every app repo picks up the change on its
+# next run.
+#
+# QUICK START:
+#
+#   # .github/workflows/ci.yml  (in your app repo)
+#   jobs:
+#     build:
+#       uses: leventeren-deop/platform-automation/.github/workflows/wcs-java-ci.yml@v1
+#
+# Full input reference: see docs/workflows.md
+# ──────────────────────────────────────────────────────────────────────────────
+
+on:
+  workflow_call:
+    inputs:
+
+      # ── Build definition (rarely overridden) ────────────────────────────────
+      ant-target:
+        description: 'Override the WCS default Ant target (war) only when needed.'
+        type: string
+        default: 'war'
+
+      ant-test-target:
+        description: 'Ant target that runs the tests (e.g. runAllTests). Empty = skip tests.'
+        type: string
+        default: ''
+
+      build-file:
+        description: 'Ant build file to use.'
+        type: string
+        default: 'build.xml'
+
+      property-file:
+        description: 'Property file passed as -Dpropertyfile. Empty = none.'
+        type: string
+        default: 'docker.properties'
+
+      # ── Toolchain overrides (rarely needed) ─────────────────────────────────
+      java-version:
+        description: 'Override the WCS default JDK (8) only when needed.'
+        type: string
+        default: '8'
+
+      runs-on:
+        description: 'Override the WCS default runner (ubuntu-latest) only when needed.'
+        type: string
+        default: 'ubuntu-latest'
+
+      # ── Artifacts ───────────────────────────────────────────────────────────
+      artifact-path:
+        description: 'Path whose contents are uploaded as the build artifact.'
+        type: string
+        default: 'deploys'
+
+      artifact-name:
+        description: 'Name for the published build artifact.'
+        type: string
+        default: 'drop'
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: leventeren-deop/platform-automation/.github/workflows/reusable-ant.yml@v1
+    with:
+      ant-target:      ${{ inputs.ant-target }}
+      ant-test-target: ${{ inputs.ant-test-target }}
+      build-file:      ${{ inputs.build-file }}
+      property-file:   ${{ inputs.property-file }}
+      java-version:    ${{ inputs.java-version }}
+      runs-on:         ${{ inputs.runs-on }}
+      artifact-path:   ${{ inputs.artifact-path }}
+      artifact-name:   ${{ inputs.artifact-name }}

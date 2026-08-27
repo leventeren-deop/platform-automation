@@ -1,0 +1,53 @@
+# ──────────────────────────────────────────────────────────────────────────────
+# Copy-paste CALLER for the csnx app repo (Java / Ant -> container image).
+#
+# This file only CALLS (uses:) the central WCS wrappers — it does not contain
+# the build logic itself. Copy this file, not the reusable/wrapper workflows.
+#
+# Place this at:  .github/workflows/ci.yml  in the csnx repo.
+# Adjust the branch list if needed, then commit. Everything else (JDK, Ant
+# target, property file, registry, image tags) comes from the WCS wrappers.
+#
+# Pipeline:
+#   build → ant -Dpropertyfile=docker.properties war  → uploads deploys/ (drop)
+#   image → downloads drop into deploys/, builds .infra/docker/runtime.dockerfile,
+#           pushes to ghcr.io/worldwidechainstores/csnx
+# ──────────────────────────────────────────────────────────────────────────────
+name: CI
+
+on:
+  push:
+    branches: [all_dev]
+    paths:
+      - '**/*.java'
+      - 'ivy.xml'
+      - 'build.xml'
+      - 'buildNew.xml'
+      - '.infra/docker/**'
+      - '.github/workflows/ci.yml'
+  pull_request:
+    branches: [all_dev]
+    paths:
+      - '**/*.java'
+      - 'ivy.xml'
+      - 'build.xml'
+      - 'buildNew.xml'
+      - '.infra/docker/**'
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    uses: leventeren-deop/platform-automation/.github/workflows/wcs-java-ci.yml@v1
+    # Defaults: JDK 8, `ant -Dpropertyfile=docker.properties war`, artifact `drop` (deploys/).
+
+  image:
+    needs: build
+    uses: leventeren-deop/platform-automation/.github/workflows/wcs-container-ci.yml@v1
+    with:
+      image-name: ghcr.io/worldwidechainstores/csnx
+      artifact-name: drop
+    secrets: inherit

@@ -1,0 +1,22 @@
+version: 2
+updates:
+  # Keep the SHA-pinned third-party actions across all workflows up to date.
+  # Dependabot bumps the pinned commit SHA and refreshes the version comment.
+  #
+  # Only patch/minor updates are taken automatically. Major version bumps often
+  # carry breaking changes (e.g. the artifact v3->v4 API break) and — for this
+  # org-wide CI backbone — must be reviewed and tested deliberately, not merged
+  # on sight. Bump a major manually when ready.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci
+    labels:
+      - dependencies
+      - github-actions
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - version-update:semver-major

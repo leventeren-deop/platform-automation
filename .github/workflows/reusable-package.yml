@@ -1,0 +1,80 @@
+name: Reusable Package Pipeline
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Generic "publish files as-is" orchestrator — org-agnostic, no WCS defaults.
+#
+# For applications that are NOT compiled in CI (static sites, config-only repos,
+# or apps shipped as pre-built binaries checked into the repo). Checks out the
+# repo and uploads a chosen path as an artifact — the GitHub Actions equivalent
+# of a pipeline whose only step is "publish artifact".
+#
+# Architecture: two-tier reusables
+#
+#   reusable-package.yml   ← generic core (this file). No WCS defaults.
+#        ↑ called by
+#   wcs-package-ci.yml     ← WCS-opinionated wrapper. Bakes runner / artifact.
+#        ↑ called by
+#   app-repo/ci.yml        ← ~20 lines: nothing, or a source-path override.
+#
+# WCS app repos should call wcs-package-ci.yml, NOT this file directly.
+#
+# QUICK START (non-WCS / custom):
+#
+#   jobs:
+#     package:
+#       uses: leventeren-deop/platform-automation/.github/workflows/reusable-package.yml@v1
+#       with:
+#         source-path: .
+#         artifact-name: drop
+# ──────────────────────────────────────────────────────────────────────────────
+
+on:
+  workflow_call:
+    inputs:
+
+      # ── What to publish ─────────────────────────────────────────────────────
+      source-path:
+        description: >-
+          Path whose contents are uploaded as the artifact. Defaults to the repo
+          root. The .git and .github directories are always excluded.
+        type: string
+        default: '.'
+
+      runs-on:
+        description: 'Runner label(s).'
+        type: string
+        default: 'ubuntu-latest'
+
+      # ── Artifacts ───────────────────────────────────────────────────────────
+      artifact-name:
+        description: 'Name for the published artifact.'
+        type: string
+        default: 'drop'
+
+      artifact-if-no-files-found:
+        description: 'Behavior when artifact files are missing: warn | error | ignore.'
+        type: string
+        default: 'error'
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Package and Publish
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ inputs.artifact-name }}
+          path: |
+            ${{ inputs.source-path }}
+            !${{ inputs.source-path }}/.git
+            !${{ inputs.source-path }}/.github
+          include-hidden-files: true
+          if-no-files-found: ${{ inputs.artifact-if-no-files-found }}

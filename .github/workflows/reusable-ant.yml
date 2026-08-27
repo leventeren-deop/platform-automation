@@ -1,0 +1,171 @@
+name: Reusable Ant Pipeline
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Generic Apache Ant (Java) orchestrator — org-agnostic, no WCS-specific defaults.
+#
+# Sets up a JDK, restores dependencies (Ivy cache), runs a caller-supplied Ant
+# target to build the project, optionally runs an Ant test target, then uploads
+# the build output (e.g. WAR files) as an artifact.
+#
+# Architecture: two-tier reusables
+#
+#   reusable-ant.yml       ← generic core (this file). No WCS defaults.
+#        ↑ called by
+#   wcs-java-ci.yml        ← WCS-opinionated wrapper. Bakes JDK / target / props.
+#        ↑ called by
+#   app-repo/ci.yml        ← ~20 lines: nothing, or a target/path override.
+#
+# WCS app repos should call wcs-java-ci.yml, NOT this file directly.
+# Call this file only if you need to deviate from WCS conventions.
+#
+# QUICK START (non-WCS / custom):
+#
+#   jobs:
+#     build:
+#       uses: leventeren-deop/platform-automation/.github/workflows/reusable-ant.yml@v1
+#       with:
+#         ant-target: war
+#         java-version: '8'
+#         artifact-path: deploys
+# ──────────────────────────────────────────────────────────────────────────────
+
+on:
+  workflow_call:
+    inputs:
+
+      # ── Build definition ────────────────────────────────────────────────────
+      ant-target:
+        description: 'Ant target to build the project (e.g. war).'
+        type: string
+        default: 'war'
+
+      ant-test-target:
+        description: 'Ant target that runs the tests. Empty = skip tests.'
+        type: string
+        default: ''
+
+      build-file:
+        description: 'Ant build file to use (-buildfile).'
+        type: string
+        default: 'build.xml'
+
+      property-file:
+        description: 'Property file passed to Ant as -Dpropertyfile=<value>. Empty = none.'
+        type: string
+        default: ''
+
+      ant-args:
+        description: 'Extra arguments appended to every ant invocation.'
+        type: string
+        default: ''
+
+      # ── Toolchain ───────────────────────────────────────────────────────────
+      java-version:
+        description: 'JDK major version (actions/setup-java).'
+        type: string
+        default: '8'
+
+      java-distribution:
+        description: 'JDK distribution (actions/setup-java).'
+        type: string
+        default: 'temurin'
+
+      runs-on:
+        description: 'Runner label(s).'
+        type: string
+        default: 'ubuntu-latest'
+
+      # ── Artifacts ───────────────────────────────────────────────────────────
+      artifact-path:
+        description: 'Path whose contents are uploaded as the build artifact.'
+        type: string
+        default: 'deploys'
+
+      artifact-name:
+        description: 'Name for the published build artifact.'
+        type: string
+        default: 'drop'
+
+      test-results-path:
+        description: 'Path to test result files (JUnit XML). Empty = none.'
+        type: string
+        default: ''
+
+      test-results-artifact-name:
+        description: 'Name for the uploaded test-results artifact. Give a unique value if a caller matrixes this workflow.'
+        type: string
+        default: 'test-results'
+
+      artifact-if-no-files-found:
+        description: 'Behavior when artifact files are missing: warn | error | ignore.'
+        type: string
+        default: 'error'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and Publish (Ant)
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 45
+    env:
+      # Path/target inputs are passed through the environment (never interpolated
+      # directly into run: scripts) to close the script-injection surface.
+      ANT_TARGET: ${{ inputs.ant-target }}
+      ANT_TEST_TARGET: ${{ inputs.ant-test-target }}
+      BUILD_FILE: ${{ inputs.build-file }}
+      PROPERTY_FILE: ${{ inputs.property-file }}
+      ANT_OPTS: '-Xmx2048m'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          submodules: recursive
+
+      - name: Setup Java
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: ${{ inputs.java-distribution }}
+          java-version: ${{ inputs.java-version }}
+
+      # Cache the Ivy dependency cache to speed up dependency resolution.
+      - name: Cache Ivy dependencies
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.ivy2
+          key: ivy-${{ runner.os }}-${{ hashFiles('**/ivy.xml') }}
+          restore-keys: |
+            ivy-${{ runner.os }}-
+
+      # NOTE: the *-args and property-file inputs are a trust boundary — only
+      # pass caller-controlled, trusted values.
+      - name: Build
+        run: >-
+          ant -buildfile "$BUILD_FILE"
+          ${{ inputs.property-file != '' && format('-Dpropertyfile={0}', inputs.property-file) || '' }}
+          "$ANT_TARGET"
+          ${{ inputs.ant-args }}
+
+      - name: Test
+        if: inputs.ant-test-target != ''
+        run: >-
+          ant -buildfile "$BUILD_FILE"
+          ${{ inputs.property-file != '' && format('-Dpropertyfile={0}', inputs.property-file) || '' }}
+          "$ANT_TEST_TARGET"
+          ${{ inputs.ant-args }}
+
+      - name: Upload test results
+        if: always() && inputs.test-results-path != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ inputs.test-results-artifact-name }}
+          path: ${{ inputs.test-results-path }}
+          if-no-files-found: ignore
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ inputs.artifact-name }}
+          path: ${{ inputs.artifact-path }}
+          if-no-files-found: ${{ inputs.artifact-if-no-files-found }}
