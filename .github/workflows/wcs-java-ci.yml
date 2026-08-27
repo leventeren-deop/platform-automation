@@ -71,7 +71,7 @@ on:
       artifact-name:
         description: 'Name for the published build artifact.'
         type: string
-        default: 'drop'
+        default: 'demo-drop'
 
 permissions:
   contents: read
